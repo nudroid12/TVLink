@@ -1006,13 +1006,35 @@ public class MainActivity extends Activity {
             showLinkStatus();
             return;
         }
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
-        picker.addCategory(Intent.CATEGORY_OPENABLE);
-        try {
-            startActivityForResult(picker, 11);
-        } catch (android.content.ActivityNotFoundException error) {
-            notifyUser("This TV has no file picker. Choose a file from My Files.");
+        for (String action : new String[] {Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
+            Intent picker = new Intent(action).setType("*/*");
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(picker, 11);
+                return;
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                // Try the next picker before opening the built-in browser.
+            }
         }
+        browseFileForSend();
+    }
+
+    private boolean pendingSendBrowser;
+
+    private void browseFileForSend() {
+        if (!TvSettings.hasStorageAccess(this)) {
+            new AlertDialog.Builder(this).setTitle("Storage access")
+                    .setMessage("Allow storage access to choose a file in TVLink.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Allow", (dialog, which) -> {
+                        pendingSendBrowser = true;
+                        requestStorageAccess();
+                    }).show();
+            return;
+        }
+        FileSendBrowser.show(this, android.os.Environment.getExternalStorageDirectory(),
+                file -> sendFile(file));
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -1580,6 +1602,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (pendingSendBrowser) {
+            pendingSendBrowser = false;
+            if (TvSettings.hasStorageAccess(this)) browseFileForSend();
+        }
         if (checkingStorageAccess) {
             checkingStorageAccess = false;
             refreshStorageAccess();
@@ -1588,7 +1614,13 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 81) refreshStorageAccess();
+        if (requestCode == 81) {
+            refreshStorageAccess();
+            if (pendingSendBrowser) {
+                pendingSendBrowser = false;
+                if (TvSettings.hasStorageAccess(this)) browseFileForSend();
+            }
+        }
     }
 
     private void refreshStorageAccess() {

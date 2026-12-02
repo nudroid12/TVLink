@@ -194,8 +194,13 @@ public class MainActivity extends Activity {
     }
 
     private String transferFolderLabel() {
-        return LocalSettings.hasStorageAccess(this) && getPreferences(MODE_PRIVATE).getBoolean("downloads", false)
-                ? "Downloads / TVLink" : "TVLink app folder";
+        File folder = received();
+        if (LocalSettings.hasStorageAccess(this)
+                && getPreferences(MODE_PRIVATE).getBoolean("downloads", true)) {
+            return folder.getAbsolutePath();
+        }
+        return folder.getAbsolutePath() + (getPreferences(MODE_PRIVATE).getBoolean("downloads", true)
+                ? " · allow storage access for Downloads" : "");
     }
 
     private void showAbout() {
@@ -385,10 +390,11 @@ public class MainActivity extends Activity {
                         "TVLink app folder\n" + new File(getFilesDir(), "received").getAbsolutePath(),
                         "Downloads / TVLink\n" + new File(android.os.Environment.getExternalStoragePublicDirectory(
                                 android.os.Environment.DIRECTORY_DOWNLOADS), "TVLink").getAbsolutePath()
-                }, transferFolderLabel().equals("TVLink app folder") ? 0 : 1, (dialog, index) -> {
+                }, LocalSettings.hasStorageAccess(this) && getPreferences(MODE_PRIVATE).getBoolean("downloads", true) ? 1 : 0, (dialog, index) -> {
                     dialog.dismiss();
                     if (index == 1 && !LocalSettings.hasStorageAccess(this)) {
-                        notifyUser("Allow storage access first, then choose Downloads.");
+                        getPreferences(MODE_PRIVATE).edit().putBoolean("downloads", true).apply();
+                        requestStorageAccess();
                         return;
                     }
                     closeReceiver();
@@ -691,7 +697,7 @@ public class MainActivity extends Activity {
         android.widget.FrameLayout content = findViewById(android.R.id.content);
         if (receivedNotice != null) content.removeView(receivedNotice);
         TextView banner = new TextView(this);
-        banner.setText("File received\n" + filename);
+        banner.setText("File received\n" + filename + "\nSaved to " + transferFolderLabel());
         banner.setTextColor(Color.WHITE);
         banner.setTextSize(16);
         banner.setMaxLines(3);
@@ -843,13 +849,18 @@ public class MainActivity extends Activity {
 
     private void chooseFileToSend() {
         if (busy || activeSend != null) return;
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
-        picker.addCategory(Intent.CATEGORY_OPENABLE);
-        try {
-            startActivityForResult(picker, 10);
-        } catch (android.content.ActivityNotFoundException error) {
-            notifyUser("No file picker is available. Choose a file from Received Files.");
+        for (String action : new String[] {Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
+            Intent picker = new Intent(action).setType("*/*");
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(picker, 10);
+                return;
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                // Try the next picker before opening the built-in browser.
+            }
         }
+        browseFileForSend();
     }
 
     private TransferClient client(String operation) throws IOException {
@@ -866,6 +877,23 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("export_name", exportName);
+    }
+
+    private boolean pendingSendBrowser;
+
+    private void browseFileForSend() {
+        if (!LocalSettings.hasStorageAccess(this)) {
+            new AlertDialog.Builder(this).setTitle("Storage access")
+                    .setMessage("Allow storage access to choose a file in TVLink.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Allow", (dialog, which) -> {
+                        pendingSendBrowser = true;
+                        requestStorageAccess();
+                    }).show();
+            return;
+        }
+        FileSendBrowser.show(this, android.os.Environment.getExternalStorageDirectory(),
+                file -> sendFileUri(android.net.Uri.fromFile(file)));
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -895,6 +923,16 @@ public class MainActivity extends Activity {
     }
 
     private void sendSelectedFile(SendSession session, android.net.Uri uri) throws IOException {
+        if ("file".equals(uri.getScheme())) {
+            File file = new File(uri.getPath());
+            android.content.SharedPreferences settings = getPreferences(MODE_PRIVATE);
+            try (InputStream stream = new java.io.FileInputStream(file)) {
+                sendToPeer(session, settings.getString("remote_host", ""),
+                        settings.getString("link_token", ""), file.getName(), file.length(), stream);
+            }
+            finishSend(session, "Sent: " + file.getName());
+            return;
+        }
         String name;
         long size;
         try (android.database.Cursor cursor = getContentResolver().query(uri,
@@ -2230,6 +2268,15 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 81) {
+            closeReceiver();
+            startReceiver();
+            if (pendingSendBrowser) {
+                pendingSendBrowser = false;
+                if (LocalSettings.hasStorageAccess(this)) browseFileForSend();
+            }
+            return;
+        }
         if (requestCode != VOICE_PERMISSION_REQUEST) return;
         if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             notifyUser("Hold the microphone button again to speak.");
@@ -2506,6 +2553,20 @@ public class MainActivity extends Activity {
         started = true;
         if (remoteStatus != null) connectRemoteScreen(remoteStatus);
         startReceiver();
+        if (pendingSendBrowser) {
+            pendingSendBrowser = false;
+            if (LocalSettings.hasStorageAccess(this)) browseFileForSend();
+        }
+        android.content.SharedPreferences storagePrefs = getPreferences(MODE_PRIVATE);
+        if (hasFilePairing() && storagePrefs.getBoolean("downloads", true)
+                && !LocalSettings.hasStorageAccess(this)
+                && !storagePrefs.getBoolean("downloads_access_prompted", false)) {
+            storagePrefs.edit().putBoolean("downloads_access_prompted", true).apply();
+            new AlertDialog.Builder(this).setTitle("Save received files to Downloads")
+                    .setMessage("Allow storage access to save files in Download/TVLink. Until access is allowed, received files are saved inside TVLink.")
+                    .setNegativeButton("Later", null)
+                    .setPositiveButton("Allow", (dialog, which) -> requestStorageAccess()).show();
+        }
         if (transferRefresh != null) receiverHandler.post(transferRefresh);
         android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         String token = prefs.getString("link_token", "");

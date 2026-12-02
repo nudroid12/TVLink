@@ -22,7 +22,7 @@ final class LocalSettings {
     }
 
     static File directory(Context context) {
-        if (prefs(context).getBoolean("downloads", false) && hasStorageAccess(context)) {
+        if (prefs(context).getBoolean("downloads", true) && hasStorageAccess(context)) {
             return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TVLink");
         }
         return new File(context.getFilesDir(), "received");

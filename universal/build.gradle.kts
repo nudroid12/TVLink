@@ -9,7 +9,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = providers.gradleProperty("universalVersionCode").map(String::toInt).getOrElse(1)
-        versionName = "1.0.12"
+        versionName = "1.0.13"
     }
 
     sourceSets {
