@@ -6,7 +6,7 @@ android {
         applicationId = "com.tvlink.tv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 64
-        versionName = "1.0.13"
+        versionCode = 65
+        versionName = "1.0.14"
     }
 }

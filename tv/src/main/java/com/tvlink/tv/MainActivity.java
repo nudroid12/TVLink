@@ -1006,17 +1006,6 @@ public class MainActivity extends Activity {
             showLinkStatus();
             return;
         }
-        for (String action : new String[] {Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
-            Intent picker = new Intent(action).setType("*/*");
-            picker.addCategory(Intent.CATEGORY_OPENABLE);
-            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            try {
-                startActivityForResult(picker, 11);
-                return;
-            } catch (android.content.ActivityNotFoundException unavailable) {
-                // Try the next picker before opening the built-in browser.
-            }
-        }
         browseFileForSend();
     }
 
