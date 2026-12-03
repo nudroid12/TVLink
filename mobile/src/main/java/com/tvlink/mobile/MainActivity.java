@@ -1462,34 +1462,124 @@ public class MainActivity extends Activity {
         controls.setGravity(Gravity.CENTER);
         controls.setPadding(0, dp(12), 0, dp(88));
         scroll.addView(controls, new ScrollView.LayoutParams(-1, -2));
-        controls.addView(remoteKey("power", "Power", 26, false, 24),
-                new LinearLayout.LayoutParams(dp(48), dp(48)));
+        android.widget.FrameLayout powerRow = new android.widget.FrameLayout(this);
+        controls.addView(powerRow, new LinearLayout.LayoutParams(-1, dp(48)));
+        powerRow.addView(remoteKey("power", "Power", 26, false, 24),
+                new android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
+        remoteModeButton = remoteIcon("navigation", "Remote mode", this::cycleRemoteMode, false, 24, false);
+        android.widget.FrameLayout.LayoutParams modeSize =
+                new android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER);
+        modeSize.leftMargin = dp(144);
+        powerRow.addView(remoteModeButton, modeSize);
+        remoteMode = getPreferences(MODE_PRIVATE).getInt("remote_mode", 0);
+        if (remoteMode < 0 || remoteMode > 2) remoteMode = 0;
 
         int width = getResources().getDisplayMetrics().widthPixels;
         int height = getResources().getDisplayMetrics().heightPixels;
         int diameter = Math.max(dp(170), Math.min(dp(300), Math.min(width - dp(64), height / 3)));
-        android.widget.FrameLayout pad = new android.widget.FrameLayout(this);
-        pad.setBackground(remoteBackground(REMOTE_BLUE, 0, 200));
+        remoteSurface = new android.widget.FrameLayout(this);
         LinearLayout.LayoutParams padSize = new LinearLayout.LayoutParams(diameter, diameter);
         padSize.setMargins(0, dp(24), 0, dp(30));
-        controls.addView(pad, padSize);
-        int target = Math.round(diameter * .30f);
-        addDirection(pad, "up", "Up", 19, Gravity.TOP | Gravity.CENTER_HORIZONTAL, target);
-        addDirection(pad, "down", "Down", 20, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, target);
-        addDirection(pad, "left", "Left", 21, Gravity.LEFT | Gravity.CENTER_VERTICAL, target);
-        addDirection(pad, "right", "Right", 22, Gravity.RIGHT | Gravity.CENTER_VERTICAL, target);
-        Button ok = button("OK", () -> sendSystemKey(23));
-        ok.setPadding(0, 0, 0, 0);
-        ok.setTextColor(REMOTE_BLUE);
-        ok.setTextSize(22);
-        ok.setBackground(remoteBackground(REMOTE_NAVY, 0, 120));
-        int center = Math.round(diameter * .42f);
-        pad.addView(ok, new android.widget.FrameLayout.LayoutParams(center, center, Gravity.CENTER));
+        controls.addView(remoteSurface, padSize);
+        renderRemoteSurface();
+        if (remoteMode != 0) connectCursor();
 
         addRemoteControls(controls, "back", "Back", 4, "home", "Home", 3, "volume_up", "Volume up", 24, true);
         addRemoteControls(controls, "mic", "Voice assistant", 231, "mute", "Mute", 164,
                 "volume_down", "Volume down", 25, false);
         connectRemoteScreen(status);
+    }
+
+    private int remoteMode;
+    private android.widget.FrameLayout remoteSurface;
+    private RemoteIconView remoteModeButton;
+    private CursorClient cursorClient;
+    private boolean cursorReady;
+    private int cursorGeneration;
+    private final android.os.Handler cursorHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private void cycleRemoteMode() {
+        stopCursor();
+        remoteMode = (remoteMode + 1) % 3;
+        getPreferences(MODE_PRIVATE).edit().putInt("remote_mode", remoteMode).apply();
+        renderRemoteSurface();
+        notifyUser(new String[] {"Navigation", "Cursor", "Touchpad"}[remoteMode]);
+        if (remoteMode != 0) connectCursor();
+    }
+
+    private void renderRemoteSurface() {
+        if (remoteSurface == null) return;
+        remoteSurface.removeAllViews();
+        String modeIcon = new String[] {"navigation", "cursor", "touchpad"}[remoteMode];
+        remoteModeButton.setIcon(modeIcon);
+        remoteModeButton.setContentDescription("Mode: " + new String[] {"Navigation", "Cursor", "Touchpad"}[remoteMode]
+                + ". Tap to change mode.");
+        remoteSurface.setBackground(remoteBackground(remoteMode == 2 ? REMOTE_NAVY : REMOTE_BLUE, 0, 200));
+        if (remoteMode == 2) {
+            remoteSurface.addView(new RemoteTouchpad(this, new RemoteTouchpad.Input() {
+                public void move(float x, float y) { cursorCommand("MOVE", x, y); }
+                public void scroll(float x, float y) { cursorCommand("SCROLL", x, y); }
+                public void click() { cursorCommand("CLICK", 0, 0); }
+            }), new android.widget.FrameLayout.LayoutParams(-1, -1));
+            return;
+        }
+        int diameter = remoteSurface.getLayoutParams().width;
+        int target = Math.round(diameter * .30f);
+        addDirection(remoteSurface, "up", "Up", 19, Gravity.TOP | Gravity.CENTER_HORIZONTAL, target);
+        addDirection(remoteSurface, "down", "Down", 20, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, target);
+        addDirection(remoteSurface, "left", "Left", 21, Gravity.LEFT | Gravity.CENTER_VERTICAL, target);
+        addDirection(remoteSurface, "right", "Right", 22, Gravity.RIGHT | Gravity.CENTER_VERTICAL, target);
+        android.view.View centerButton;
+        if (remoteMode == 0) {
+            Button ok = button("OK", () -> sendSystemKey(23));
+            ok.setPadding(0, 0, 0, 0);
+            ok.setTextColor(REMOTE_BLUE);
+            ok.setTextSize(22);
+            centerButton = ok;
+        } else {
+            centerButton = remoteIcon("cursor", "Click cursor", () -> cursorCommand("CLICK", 0, 0), false, 120, false);
+        }
+        centerButton.setBackground(remoteBackground(REMOTE_NAVY, 0, 120));
+        int center = Math.round(diameter * .42f);
+        remoteSurface.addView(centerButton, new android.widget.FrameLayout.LayoutParams(center, center, Gravity.CENTER));
+    }
+
+    private void connectCursor() {
+        if (!started || remoteMode == 0 || cursorClient != null) return;
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        String host = prefs.getString("remote_host", "");
+        String token = prefs.getString("link_token", "");
+        if (host.isEmpty() || token.isEmpty()) {
+            notifyUser("Pair with TVLink on the TV to use the cursor.");
+            remoteMode = 0;
+            renderRemoteSurface();
+            return;
+        }
+        final int generation = cursorGeneration;
+        cursorClient = new CursorClient(host, token, () -> runOnUiThread(() -> {
+            if (generation == cursorGeneration && remoteMode != 0 && cursorClient != null) cursorReady = true;
+        }), error -> runOnUiThread(() -> {
+            if (generation != cursorGeneration || cursorClient == null) return;
+            stopCursor();
+            remoteMode = 0;
+            renderRemoteSurface();
+            if (!isFinishing() && !isDestroyed() && started) {
+                new AlertDialog.Builder(this).setTitle("Cursor setup")
+                        .setMessage(error).setPositiveButton("OK", null).show();
+            }
+        }));
+    }
+
+    private void cursorCommand(String action, float x, float y) {
+        if (cursorReady && cursorClient != null) cursorClient.command(action, x, y);
+    }
+
+    private void stopCursor() {
+        cursorGeneration++;
+        cursorHandler.removeCallbacksAndMessages(null);
+        cursorReady = false;
+        if (cursorClient != null) cursorClient.close();
+        cursorClient = null;
     }
 
     private StateListDrawable remoteBackground(int fill, int border, int radius) {
@@ -1529,8 +1619,43 @@ public class MainActivity extends Activity {
 
     private void addDirection(android.widget.FrameLayout pad, String icon, String label, int key,
                               int gravity, int size) {
-        pad.addView(remoteIcon(icon, label, () -> sendSystemKey(key), false, 36, true),
-                new android.widget.FrameLayout.LayoutParams(size, size, gravity));
+        RemoteIconView direction = remoteIcon(icon, label, () -> {
+            if (remoteMode == 0) sendSystemKey(key);
+            else moveCursorDirection(key);
+        }, false, 36, true);
+        if (remoteMode == 1) {
+            direction.setOnTouchListener(new android.view.View.OnTouchListener() {
+                private boolean holding;
+                private final Runnable repeat = new Runnable() {
+                    @Override public void run() {
+                        if (!holding || remoteMode != 1 || !started) return;
+                        moveCursorDirection(key);
+                        cursorHandler.postDelayed(this, 40);
+                    }
+                };
+                @Override public boolean onTouch(android.view.View view, android.view.MotionEvent event) {
+                    int action = event.getActionMasked();
+                    if (action == android.view.MotionEvent.ACTION_DOWN) {
+                        holding = true;
+                        view.setPressed(true);
+                        cursorHandler.post(repeat);
+                    } else if (action == android.view.MotionEvent.ACTION_UP
+                            || action == android.view.MotionEvent.ACTION_CANCEL) {
+                        holding = false;
+                        view.setPressed(false);
+                        cursorHandler.removeCallbacks(repeat);
+                    }
+                    return true;
+                }
+            });
+        }
+        pad.addView(direction, new android.widget.FrameLayout.LayoutParams(size, size, gravity));
+    }
+
+    private void moveCursorDirection(int key) {
+        float step = .012f;
+        cursorCommand("MOVE", key == 21 ? -step : key == 22 ? step : 0,
+                key == 19 ? -step : key == 20 ? step : 0);
     }
 
     private void addRemoteControls(LinearLayout controls, String left, String leftLabel, int leftKey,
@@ -2404,6 +2529,7 @@ public class MainActivity extends Activity {
     }
 
     private void suspendRemoteSession() {
+        stopCursor();
         dismissVoicePopup();
         cancelDictation();
         cancelAssistantVoice();
@@ -2540,7 +2666,10 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
-        if (remoteStatus != null) connectRemoteScreen(remoteStatus);
+        if (remoteStatus != null) {
+            connectRemoteScreen(remoteStatus);
+            if (remoteMode != 0) connectCursor();
+        }
         startReceiver();
         if (pendingSendBrowser) {
             pendingSendBrowser = false;

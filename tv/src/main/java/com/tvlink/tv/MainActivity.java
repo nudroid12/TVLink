@@ -303,6 +303,14 @@ public class MainActivity extends Activity {
     private void showSettings() {
         LinearLayout rows = feature("Settings");
         setting(rows, "About", "Version " + appVersion(), this::showAbout);
+        setting(rows, "Cursor control", CursorService.enabled() ? "Enabled" : "Enable TVLink Cursor in Accessibility",
+                () -> {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (android.content.ActivityNotFoundException error) {
+                        notifyUser("Open TV Settings, then Accessibility and enable TVLink Cursor.");
+                    }
+                });
         setting(rows, "Device Name", TvSettings.device(this), () -> editSetting("Device Name", "device_name", TvSettings.device(this)));
         setting(rows, "Save received files to", TvSettings.directoryLabel(this), this::chooseDirectory);
         setting(rows, "Direct Downloads access", TvSettings.hasStorageAccess(this) ? "Allowed" : "Optional", this::requestStorageAccessFromSettings);

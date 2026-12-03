@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tvlink_cursor_service_description">Allows your paired phone to move a visible cursor, tap and scroll on this TV. Enable this service only when you want to use TVLink Cursor or Touchpad.</string>
+</resources>
