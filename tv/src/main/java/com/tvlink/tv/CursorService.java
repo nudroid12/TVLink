@@ -18,6 +18,7 @@ public final class CursorService extends AccessibilityService {
     private static volatile CursorService instance;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean stopped;
+    private volatile boolean listening;
     private volatile ServerSocket server;
     private volatile Socket client;
     private WindowManager windows;
@@ -27,15 +28,33 @@ public final class CursorService extends AccessibilityService {
     private float y = .5f;
     private boolean gestureBusy;
 
-    static boolean enabled() { return instance != null; }
+    static boolean connected() { return instance != null; }
+
+    static boolean enabled() { return instance != null && instance.listening; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        CursorDiagnostics.record(this, "Service created");
+    }
+
+    @Override public boolean onUnbind(android.content.Intent intent) {
+        CursorDiagnostics.record(this, "System unbound service");
+        return super.onUnbind(intent);
+    }
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         if (instance == this) return;
         instance = this;
         stopped = false;
-        windows = (WindowManager) getSystemService(WINDOW_SERVICE);
-        new Thread(this::serve, "TVLink cursor receiver").start();
+        CursorDiagnostics.record(this, "Accessibility connected");
+        try {
+            windows = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (windows == null) throw new IllegalStateException("Window manager unavailable");
+            new Thread(this::serve, "TVLink cursor receiver").start();
+        } catch (RuntimeException error) {
+            CursorDiagnostics.record(this, "Startup failed: " + error);
+        }
     }
 
     private void serve() {
@@ -45,6 +64,8 @@ public final class CursorService extends AccessibilityService {
             listener.setReuseAddress(true);
             listener.bind(new InetSocketAddress(47834));
             javax.net.ssl.SSLContext tls = TransferTls.server(getNoBackupFilesDir());
+            listening = true;
+            CursorDiagnostics.record(this, "Receiver ready on port 47834");
             while (!stopped) {
                 try (Socket raw = listener.accept()) {
                     client = raw;
@@ -54,7 +75,8 @@ public final class CursorService extends AccessibilityService {
                         encrypted.setSoTimeout(5000);
                         session(encrypted);
                     }
-                } catch (IOException | RuntimeException ignored) {
+                } catch (IOException | RuntimeException error) {
+                    if (!stopped) CursorDiagnostics.record(this, "Cursor connection ended: " + error);
                     // A disconnected or unpaired device cannot stop the listener.
                 } finally {
                     client = null;
@@ -62,8 +84,10 @@ public final class CursorService extends AccessibilityService {
                 }
             }
         } catch (IOException | RuntimeException error) {
+            CursorDiagnostics.record(this, "Receiver failed: " + error);
             android.util.Log.w("TVLink", "Cursor receiver stopped", error);
         } finally {
+            listening = false;
             server = null;
         }
     }
@@ -104,6 +128,7 @@ public final class CursorService extends AccessibilityService {
             return task.get(2, TimeUnit.SECONDS);
         } catch (Exception error) {
             task.cancel(false);
+            CursorDiagnostics.record(this, "Command " + command + " failed: " + error + " / " + error.getCause());
             throw new IOException("TV cursor did not respond", error);
         }
     }
@@ -166,9 +191,14 @@ public final class CursorService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
-    @Override public void onInterrupt() { hidePointer(); }
+    @Override public void onInterrupt() {
+        CursorDiagnostics.record(this, "Service interrupted");
+        hidePointer();
+    }
 
     @Override public void onDestroy() {
+        CursorDiagnostics.record(this, "Service destroyed");
+        listening = false;
         stopped = true;
         if (instance == this) instance = null;
         try { if (client != null) client.close(); } catch (IOException ignored) {}

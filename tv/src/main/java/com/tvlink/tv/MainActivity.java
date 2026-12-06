@@ -306,11 +306,13 @@ public class MainActivity extends Activity {
         setting(rows, "Cursor control", CursorService.enabled() ? "Enabled" : "Enable TVLink Cursor in Accessibility",
                 () -> {
                     try {
+                        CursorDiagnostics.record(this, "Opened Accessibility settings");
                         startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
                     } catch (android.content.ActivityNotFoundException error) {
                         notifyUser("Open TV Settings, then Accessibility and enable TVLink Cursor.");
                     }
                 });
+        setting(rows, "Cursor diagnostics", "Check activation and recent service events", () -> CursorDiagnostics.show(this));
         setting(rows, "Device Name", TvSettings.device(this), () -> editSetting("Device Name", "device_name", TvSettings.device(this)));
         setting(rows, "Save received files to", TvSettings.directoryLabel(this), this::chooseDirectory);
         setting(rows, "Direct Downloads access", TvSettings.hasStorageAccess(this) ? "Allowed" : "Optional", this::requestStorageAccessFromSettings);
@@ -349,7 +351,7 @@ public class MainActivity extends Activity {
         addAboutText(identity, "Version " + appVersion(), Color.WHITE, 20, 4, textInset);
         addAboutText(identity, "Remote control, phone keyboard input and file transfer for Android TV.",
                 Color.WHITE, 18, 12, textInset);
-        addAboutText(identity, "Developed by NudroidLabs\nPublished by KebunApp", 0xffc0cce4, 16, 24, textInset);
+        addAboutText(identity, "Developed by NudroidLabs", 0xffc0cce4, 16, 24, textInset);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);

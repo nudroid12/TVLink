@@ -251,7 +251,7 @@ public class MainActivity extends Activity {
         divider(content);
 
         TextView credit = new TextView(this);
-        credit.setText("Developed by NudroidLabs\nPublished by KebunApp");
+        credit.setText("Developed by NudroidLabs");
         credit.setTextColor(0xffc0cce4);
         credit.setTextSize(13);
         credit.setLineSpacing(dp(4), 1);
